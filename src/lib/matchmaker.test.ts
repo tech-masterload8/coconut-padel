@@ -437,6 +437,33 @@ describe("americano matchmaker", () => {
     expect(Math.max(...together.values())).toBe(1);
   });
 
+  it("26 pemain di 3 lapangan selesai menyusun 21 ronde tanpa mengunci giliran", () => {
+    const players = Array.from({ length: 26 }, (_, index) => ({
+      id: `p${index + 1}`,
+      present: true,
+    }));
+    const started = Date.now();
+    const rounds = previewUpcomingRounds({
+      players,
+      courtCount: 3,
+      pastMatches: [],
+      nextRoundNumber: 1,
+      limit: 21,
+    });
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(rounds).toHaveLength(21);
+    const counts = new Map<string, number>();
+    for (const round of rounds) {
+      expect(round.matches).toHaveLength(3);
+      const playing = round.matches.flatMap((match) => [...match.teamA, ...match.teamB]);
+      expect(new Set(playing).size).toBe(12);
+      for (const id of playing) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const played = [...counts.values()];
+    expect(played).toHaveLength(26);
+    expect(Math.max(...played) - Math.min(...played)).toBeLessThanOrEqual(1);
+  });
+
   it("mendudukkan pemain yang sudah separtner, bukan yang masih membuka pasangan baru", () => {
     const past: PastMatch[] = [
       { teamA: ["a", "b"], teamB: ["c", "d"] },

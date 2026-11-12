@@ -182,39 +182,49 @@ function assignCourts(
   opponents: Counts,
   roundNumber: number,
 ): { matches: GeneratedMatch[]; partner: number; shared: number; opponent: number } {
+  // Empat lapangan ke atas membuat pencarian lengkap terlalu besar untuk satu klik.
+  if (players.length > 12) return greedyCourts(players, partners, opponents, roundNumber);
+
   const search = (
     remaining: string[],
     court: number,
   ): { matches: GeneratedMatch[]; partner: number; shared: number; opponent: number } => {
     if (remaining.length === 0) return { matches: [], partner: 0, shared: 0, opponent: 0 };
     const seed = remaining[0];
-    const rest = remaining.slice(1);
     let best: { matches: GeneratedMatch[]; partner: number; shared: number; opponent: number } | null =
       null;
     let bestKey = [Infinity, Infinity, Infinity, Infinity];
 
-    for (const extra of combinations(rest, 3)) {
-      const quartet = [seed, extra[0], extra[1], extra[2]] as [string, string, string, string];
-      const pairing = chooseBestPairing(quartet, partners, opponents, roundNumber);
-      const used = new Set(quartet);
-      const next = search(
-        remaining.filter((id) => !used.has(id)),
-        court + 1,
-      );
-      const key = [
-        pairing.partner + next.partner,
-        pairing.shared + next.shared,
-        pairing.opponent + next.opponent,
-        hashTie(`${quartet.slice().sort().join("-")}/${court}`, roundNumber),
-      ];
-      if (!best || compareKeys(key, bestKey) < 0) {
-        best = {
-          matches: [{ court, teamA: pairing.teamA, teamB: pairing.teamB }, ...next.matches],
-          partner: pairing.partner + next.partner,
-          shared: pairing.shared + next.shared,
-          opponent: pairing.opponent + next.opponent,
-        };
-        bestKey = key;
+    for (let i = 1; i < remaining.length - 2; i += 1) {
+      for (let j = i + 1; j < remaining.length - 1; j += 1) {
+        for (let k = j + 1; k < remaining.length; k += 1) {
+          const quartet = [seed, remaining[i], remaining[j], remaining[k]] as [
+            string,
+            string,
+            string,
+            string,
+          ];
+          const pairing = chooseBestPairing(quartet, partners, opponents, roundNumber);
+          const next = search(
+            remaining.filter((_, index) => index !== 0 && index !== i && index !== j && index !== k),
+            court + 1,
+          );
+          const key = [
+            pairing.partner + next.partner,
+            pairing.shared + next.shared,
+            pairing.opponent + next.opponent,
+            hashTie(`${quartet.slice().sort().join("-")}/${court}`, roundNumber),
+          ];
+          if (!best || compareKeys(key, bestKey) < 0) {
+            best = {
+              matches: [{ court, teamA: pairing.teamA, teamB: pairing.teamB }, ...next.matches],
+              partner: pairing.partner + next.partner,
+              shared: pairing.shared + next.shared,
+              opponent: pairing.opponent + next.opponent,
+            };
+            bestKey = key;
+          }
+        }
       }
     }
 
@@ -223,6 +233,59 @@ function assignCourts(
   };
 
   return search([...players].sort(), 1);
+}
+
+/** Lapangan diisi bertahap: pemain pertama mengajak tiga rekan dengan beban terkecil. */
+function greedyCourts(
+  players: string[],
+  partners: Counts,
+  opponents: Counts,
+  roundNumber: number,
+): { matches: GeneratedMatch[]; partner: number; shared: number; opponent: number } {
+  let remaining = [...players].sort();
+  const matches: GeneratedMatch[] = [];
+  let partner = 0;
+  let shared = 0;
+  let opponent = 0;
+  let court = 1;
+  while (remaining.length >= 4) {
+    const seed = remaining[0];
+    let best: { indexes: [number, number, number]; pairing: ReturnType<typeof chooseBestPairing> } | null =
+      null;
+    let bestKey = [Infinity, Infinity, Infinity, Infinity];
+    for (let i = 1; i < remaining.length - 2; i += 1) {
+      for (let j = i + 1; j < remaining.length - 1; j += 1) {
+        for (let k = j + 1; k < remaining.length; k += 1) {
+          const quartet = [seed, remaining[i], remaining[j], remaining[k]] as [
+            string,
+            string,
+            string,
+            string,
+          ];
+          const pairing = chooseBestPairing(quartet, partners, opponents, roundNumber);
+          const key = [
+            pairing.partner,
+            pairing.shared,
+            pairing.opponent,
+            hashTie(`${quartet.slice().sort().join("-")}/${court}`, roundNumber),
+          ];
+          if (!best || compareKeys(key, bestKey) < 0) {
+            best = { indexes: [i, j, k], pairing };
+            bestKey = key;
+          }
+        }
+      }
+    }
+    if (!best) break;
+    matches.push({ court, teamA: best.pairing.teamA, teamB: best.pairing.teamB });
+    partner += best.pairing.partner;
+    shared += best.pairing.shared;
+    opponent += best.pairing.opponent;
+    const drop = new Set([0, best.indexes[0], best.indexes[1], best.indexes[2]]);
+    remaining = remaining.filter((_, index) => !drop.has(index));
+    court += 1;
+  }
+  return { matches, partner, shared, opponent };
 }
 
 function familiarity(
@@ -278,8 +341,12 @@ function planMatches(
   const must = ranked.filter((id) => played(id) < cutoff);
   const tied = ranked.filter((id) => played(id) === cutoff);
   const need = slots - must.length;
+  const groupCount = combinationCount(tied.length, need);
+  // Tiga lapangan: menyusun satu kelompok 12 pemain saja sudah terasa.
+  // Di atas satu kandidat, pakai pemain yang paling jarang bertemu.
+  const affordableGroups = slots >= 12 ? 1 : 4000;
   const groups =
-    combinationCount(tied.length, need) > 4000
+    groupCount > affordableGroups
       ? [pickByHistory(must, tied, need, partners, opponents, roundNumber)]
       : combinations(tied, need);
 
