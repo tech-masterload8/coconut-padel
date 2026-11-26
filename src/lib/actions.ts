@@ -85,6 +85,17 @@ async function okWithSnapshot(slug: string, message: string): Promise<ActionResu
   return { ok: true, message, snapshot: toClientSnapshot(snapshot) };
 }
 
+function isUniqueViolation(error: unknown) {
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    if ("code" in current && current.code === "23505") return true;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return false;
+}
+
 async function persistRound(
   tournamentId: string,
   roundNumber: number,
@@ -101,17 +112,24 @@ async function persistRound(
     .limit(1);
   if (existing.length > 0) return false;
 
-  const created = await db
-    .insert(matches)
-    .values(
-      generated.matches.map((match) => ({
-        tournamentId,
-        roundNumber,
-        courtNumber: match.court,
-        status,
-      })),
-    )
-    .returning({ id: matches.id });
+  let created: Array<{ id: string }>;
+  try {
+    created = await db
+      .insert(matches)
+      .values(
+        generated.matches.map((match) => ({
+          tournamentId,
+          roundNumber,
+          courtNumber: match.court,
+          status,
+        })),
+      )
+      .returning({ id: matches.id });
+  } catch (error) {
+    // Dua pengelola mengisi bersamaan: salinan keduanya ditolak.
+    if (isUniqueViolation(error)) return false;
+    throw error;
+  }
 
   if (created.length !== generated.matches.length) return false;
 
@@ -257,7 +275,8 @@ async function advanceMexicano(slug: string, snapshot: TournamentSnapshot): Prom
   });
   if (generated.matches.length === 0) return { ok: false, message: "Butuh minimal 4 pemain hadir." };
 
-  await persistRound(snapshot.tournament.id, nextRound, generated);
+  const created = await persistRound(snapshot.tournament.id, nextRound, generated);
+  if (!created) return okWithSnapshot(slug, `Ronde ${nextRound} sudah ada.`);
   await markLive(snapshot);
   return okWithSnapshot(slug, snapshot.currentRound === 0 ? "Turnamen dimulai." : `Ronde ${nextRound} dimulai.`);
 }
@@ -342,7 +361,8 @@ async function fillCourts(slug: string): Promise<FillResult> {
     ...match,
     court: freeCourts[match.court - 1],
   }));
-  await persistRound(snapshot.tournament.id, nextRound, { ...generated, matches: placed });
+  const created = await persistRound(snapshot.tournament.id, nextRound, { ...generated, matches: placed });
+  if (!created) return okWithSnapshot(slug, "Match ini sudah dibuat.");
 
   if (snapshot.tournament.status !== "live") {
     const db = getDb();
@@ -517,6 +537,37 @@ export async function setPlayerArrival(slug: string, playerId: string, present: 
     return fillThenRespond(slug, "Siap main — dapat prioritas.", tournament.status === "live");
   }
   return okWithSnapshot(slug, "Ditandai keluar.");
+}
+
+export async function renamePlayer(slug: string, playerId: string, name: string): Promise<ActionResult> {
+  if (!(await requireAdmin(slug))) return { ok: false, message: "Masuk sebagai pengelola dulu." };
+  const trimmed = name.trim().replace(/\s+/g, " ");
+  if (trimmed.length < 1) return { ok: false, message: "Isi nama pemain." };
+  if (trimmed.length > 40) return { ok: false, message: "Nama paling panjang 40 karakter." };
+
+  const tournament = await getTournamentBySlug(slug);
+  if (!tournament) return { ok: false, message: "Turnamen tidak ditemukan." };
+  if (tournament.status === "finished") return { ok: false, message: "Turnamen sudah selesai." };
+
+  const db = getDb();
+  const roster = await db
+    .select({ id: players.id, name: players.name })
+    .from(players)
+    .where(eq(players.tournamentId, tournament.id));
+  const current = roster.find((player) => player.id === playerId);
+  if (!current) return { ok: false, message: "Pemain tidak ditemukan." };
+  if (current.name === trimmed) return okWithSnapshot(slug, "Nama diperbarui.");
+
+  const taken = roster.some(
+    (player) => player.id !== playerId && player.name.trim().toLowerCase() === trimmed.toLowerCase(),
+  );
+  if (taken) return { ok: false, message: "Nama itu sudah dipakai." };
+
+  await db
+    .update(players)
+    .set({ name: trimmed })
+    .where(and(eq(players.id, playerId), eq(players.tournamentId, tournament.id)));
+  return okWithSnapshot(slug, "Nama diperbarui.");
 }
 
 export async function setPlayerPoints(slug: string, playerId: string, points: number): Promise<ActionResult> {

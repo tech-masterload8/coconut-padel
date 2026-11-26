@@ -5,6 +5,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  uniqueIndex,
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -53,7 +54,10 @@ export const matches = pgTable(
     status: text("status").notNull().default("pending"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("matches_tournament_round_idx").on(table.tournamentId, table.roundNumber)],
+  (table) => [
+    index("matches_tournament_round_idx").on(table.tournamentId, table.roundNumber),
+    uniqueIndex("matches_round_court_unique").on(table.tournamentId, table.roundNumber, table.courtNumber),
+  ],
 );
 
 export const matchPlayers = pgTable(

@@ -5,6 +5,7 @@ import { Check, Lock, Minus, Plus, Share2, Trophy, UserPlus } from "lucide-react
 import {
   addPlayer,
   finishTournament,
+  renamePlayer,
   setPlayerArrival,
   setPlayerPoints,
   startOrNextRound,
@@ -122,13 +123,14 @@ export function TournamentBoard({
   }, [notice]);
 
   async function run(action: () => Promise<ActionResult>) {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setMutating(true);
     try {
       const result = await action();
       if (result.ok && result.snapshot) applySnapshot(result.snapshot);
       setNotice({ key: Date.now(), text: result.message ?? (result.ok ? "Berhasil." : "Gagal.") });
+      return result.ok;
     } finally {
       setMutating(false);
       setBusy(false);
@@ -301,6 +303,7 @@ export function TournamentBoard({
               fullRound={snapshot.tournament.scheduleMode === "full"}
               onArrive={(playerId, present) => run(() => setPlayerArrival(slug, playerId, present))}
               onAdd={(name, late) => run(() => addPlayer(slug, name, late))}
+              onRename={(playerId, name) => run(() => renamePlayer(slug, playerId, name))}
               onPoints={(playerId, points) => run(() => setPlayerPoints(slug, playerId, points))}
             />
           </TabsContent>
@@ -855,6 +858,68 @@ function MatchHistory({
   );
 }
 
+function NameInput({
+  value,
+  disabled,
+  onSave,
+}: {
+  value: string;
+  disabled: boolean;
+  onSave: (name: string) => Promise<boolean | void> | boolean | void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const skipCommit = useRef(false);
+  const committing = useRef(false);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  async function commit() {
+    if (skipCommit.current) {
+      skipCommit.current = false;
+      return;
+    }
+    if (committing.current) return;
+    const next = draft.trim().replace(/\s+/g, " ");
+    if (next.length === 0 || next === value) {
+      setDraft(value);
+      return;
+    }
+    committing.current = true;
+    setDraft(next);
+    try {
+      const saved = await onSave(next);
+      if (saved === false) setDraft(value);
+    } finally {
+      committing.current = false;
+    }
+  }
+
+  return (
+    <Input
+      aria-label="Nama pemain"
+      value={draft}
+      disabled={disabled}
+      maxLength={40}
+      autoComplete="off"
+      className="h-8 min-w-0"
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => {
+        void commit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          skipCommit.current = true;
+          setDraft(value);
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
 function PointInput({
   value,
   disabled,
@@ -984,6 +1049,7 @@ function PlayersPanel({
   fullRound,
   onArrive,
   onAdd,
+  onRename,
   onPoints,
 }: {
   slug: string;
@@ -994,6 +1060,7 @@ function PlayersPanel({
   fullRound: boolean;
   onArrive: (playerId: string, present: boolean) => void;
   onAdd: (name: string, late: boolean) => void;
+  onRename: (playerId: string, name: string) => Promise<boolean | void> | boolean | void;
   onPoints: (playerId: string, points: number) => void;
 }) {
   const [name, setName] = useState("");
@@ -1057,7 +1124,17 @@ function PlayersPanel({
                 const playing = busyIds.has(player.id);
                 return (
                   <TableRow key={player.id}>
-                    <TableCell className="whitespace-normal font-medium">{player.name}</TableCell>
+                    <TableCell className="whitespace-normal font-medium">
+                      {isAdmin ? (
+                        <NameInput
+                          value={player.name}
+                          disabled={busy}
+                          onSave={(name) => onRename(player.id, name)}
+                        />
+                      ) : (
+                        player.name
+                      )}
+                    </TableCell>
                     <TableCell>
                       <div className="flex justify-center">
                         <PointInput

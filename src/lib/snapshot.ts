@@ -49,7 +49,10 @@ function slimPlayer(player: { id: string; name: string }): ClientMatchPlayer {
 
 export function snapshotRevision(snapshot: Omit<ClientSnapshot, "revision">) {
   const players = snapshot.players
-    .map((player) => `${player.id}:${Number(player.present)}:${Number(player.isLate)}:${player.pointAdjustment}`)
+    .map(
+      (player) =>
+        `${player.id}:${encodeURIComponent(player.name)}:${Number(player.present)}:${Number(player.isLate)}:${player.pointAdjustment}`,
+    )
     .join(",");
   const matchState = snapshot.matches
     .map((match) => `${match.id}:${match.status}:${match.teamAScore ?? ""}:${match.teamBScore ?? ""}`)

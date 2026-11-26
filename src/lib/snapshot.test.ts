@@ -34,6 +34,14 @@ describe("snapshot revision", () => {
     expect(snapshotRevision(payload)).toBe(snapshotRevision(payload));
   });
 
+  it("changes when a player is renamed", () => {
+    const renamed = {
+      ...payload,
+      players: [{ ...payload.players[0], name: "Hendrik T" }],
+    };
+    expect(snapshotRevision(renamed)).not.toBe(snapshotRevision(payload));
+  });
+
   it("changes when a score is saved", () => {
     const scored = {
       ...payload,
