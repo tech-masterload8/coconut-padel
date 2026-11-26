@@ -238,7 +238,9 @@ export function TournamentBoard({
                 snapshot={snapshot}
                 isAdmin={isAdmin && !finished}
                 busy={busy}
-                onSave={(matchId, a, b) => run(() => submitScore(slug, matchId, a, b))}
+                onSave={(matchId, a, b) => {
+                  void run(() => submitScore(slug, matchId, a, b));
+                }}
               />
             ) : snapshot.currentRound === 0 ? (
               <EmptyMatches isAdmin={isAdmin} />
@@ -260,7 +262,9 @@ export function TournamentBoard({
                         pointsPerMatch={snapshot.tournament.pointsPerMatch}
                         isAdmin={isAdmin && !finished}
                         busy={busy}
-                        onSave={(a, b) => run(() => submitScore(slug, match.id, a, b))}
+                        onSave={(a, b) => {
+                          void run(() => submitScore(slug, match.id, a, b));
+                        }}
                       />
                     ))}
                   </div>
@@ -276,7 +280,9 @@ export function TournamentBoard({
                     defaultOpen={finished}
                     isAdmin={isAdmin}
                     busy={busy}
-                    onSave={(matchId, a, b) => run(() => submitScore(slug, matchId, a, b))}
+                    onSave={(matchId, a, b) => {
+                      void run(() => submitScore(slug, matchId, a, b));
+                    }}
                   />
                 ) : null}
               </>
